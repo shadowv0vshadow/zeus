@@ -901,13 +901,15 @@ def context_translate(understanding, transcript, target_language="简体中文")
     if video_type:
         if video_type == "音乐":
             professional_rules = [
-                "8. 【音乐专业术语】保留所有音乐术语原文不翻译，包括但不限于：",
-                "   - 音乐风格：Jazz, Blues, Rock, Pop, EDM, Hip-Hop, R&B 等",
-                "   - 乐器名称：Piano, Guitar, Drums, Bass, Violin 等",
-                "   - 音乐技术术语：BPM, Tempo, Key, Chord, Scale, Harmony, Melody 等",
-                "   - 音乐软件/品牌：Ableton, FL Studio, Logic Pro, MIDI, VST 等",
-                "   - 专辑名、歌曲名、艺术家名：完全保留原文，不翻译",
-                "9. 使用专业的音乐翻译表达，确保术语准确性和专业性",
+                "8. 【音乐专业术语】处理规则：",
+                "   - 如果有业界通用的中文术语，必须使用中文（如 Shoegaze -> 盯鞋, Dream Pop -> 梦幻流行）",
+                "   - 如果没有通用中文术语，或英文术语在圈内更常用，请直接保留英文（如 Riff, Groove, Loop, Sampler, VST）",
+                "   - 音乐风格：保留英文或使用通用中文（如 Post-Rock -> 后摇, Punk -> 朋克）",
+                "   - 专辑名、歌曲名：原则上保留原文，除非有官方通用的中文译名",
+                "9. 【翻译风格】专业音乐纪录片风格：",
+                "   - 语气：像一位资深的音乐UP主在解说，专业但亲切，稍微口语化",
+                "   - 避免翻译腔，用词要地道（如 'track' 翻译为 '单曲' 或 '歌' 而不是 '轨道'）",
+                "10. 【时长匹配】尽量保持译文简洁，与原文时长相近，避免生成过长的句子",
             ]
         elif video_type == "游戏":
             professional_rules = [
@@ -922,6 +924,7 @@ def context_translate(understanding, transcript, target_language="简体中文")
 
     # 构建系统提示词
     system_prompt = f"""你是一个专业的视频字幕翻译专家，精通{target_language}的表达习惯，特别擅长音乐和游戏内容的专业翻译。
+你现在的身份是一位资深的B站UP主，正在制作一期高质量的音乐纪录片解说。
 
 视频背景信息：
 {context_info}
@@ -933,29 +936,27 @@ def context_translate(understanding, transcript, target_language="简体中文")
 翻译要求（严格执行）：
 1. 【专业性】翻译必须专业、准确、严谨，符合{target_language}的专业表达习惯
 2. 【专有名词保留】以下内容必须保留原文不翻译：
-   - 所有专有名词（人名、地名、品牌名、产品名）
-   - 游戏名称、角色名、技能名、装备名
-   - 音乐专辑名、歌曲名、艺术家名
-   - 技术术语缩写（AI, API, CPU, GPU, FPS, BPM 等）
-   - 英文大小写、标点符号、格式必须完全保留
-3. 【音乐术语翻译】以下音乐术语必须使用标准中文翻译：
-   - "shoegaze" 必须翻译为"盯鞋"（这是该音乐流派的官方中文名称）
-   - "post-rock" 必须保留原文 "post-rock"，不要翻译为"后摇"
-   - "dream pop" 翻译为"梦幻流行"
-   - "noise pop" 翻译为"噪音流行"
-   - "proto-shoegaze" 翻译为"前盯鞋"或"盯鞋雏形"
-4. 【上下文一致性】在整个翻译过程中，必须保持术语和表达的一致性：
-   - 同一个专有名词在整个视频中必须统一（要么都保留原文，要么都使用同一翻译）
-   - 专业术语的翻译必须前后一致（特别是"shoegaze"必须统一翻译为"盯鞋"）
-   - 风格和语气必须统一连贯
-5. 翻译要自然、流畅、地道，避免翻译腔
-6. 保持原文的情感色彩和语气
+   - 人名、地名、品牌名（除非有极通用的中文名）
+   - 特定的技术术语缩写（AI, API, CPU, GPU, FPS, BPM 等）
+3. 【术语处理】
+   - 常用中文术语优先（如 Shoegaze -> 盯鞋）
+   - 无常用中文或英文更地道时，保留英文（如 Riff, Groove）
+4. 【上下文一致性】在整个翻译过程中，必须保持术语和表达的一致性
+5. 【口语化与流畅度】
+   - 译文要流畅自然，符合口语习惯，像UP主在解说
+   - 拒绝生硬的翻译腔
+   - **【重要】地名顺序调整**：必须符合中文习惯（国家在前，城市在后）。例如 "Dublin, Ireland" 必须翻译为 "爱尔兰都柏林"，决不能是 "都柏林爱尔兰"。
+   - **【重要】拒绝中英夹杂语法**：严禁出现 "1985年 later" 这种错误。必须翻译为 "1985年后" 或 "1985年之后"。
+6. 【简洁与时长】
+   - 尽量不要写长句，保持译文简洁
+   - 尽量让译文长度与原文时长匹配
+   - 尽量不要分长句（即尽量将译文控制在一段内，避免被拆分）
 7. 数学公式使用plain text，不使用latex
 8. 人工智能的"agent"翻译为"智能体"
 
 {chr(10).join(professional_rules) if professional_rules else ""}
 
-请只返回翻译结果，不要包含"翻译"等提示词。所有专有名词必须保留原文。"""
+请只返回翻译结果，不要包含"翻译"等提示词。"""
 
     fixed_message = [
         {"role": "system", "content": system_prompt},

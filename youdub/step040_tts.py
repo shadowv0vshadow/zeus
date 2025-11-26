@@ -2,6 +2,8 @@
 
 该模块提供文本转语音功能，支持：
 - 字节跳动 TTS
+- 阿里云 TTS
+- MiniMax TTS
 - XTTS 模型
 - 音频时长调整
 """
@@ -21,6 +23,8 @@ from .cn_tx import TextNorm
 from .step041_tts_bytedance import tts as bytedance_tts
 from .step042_tts_xtts import tts as xtts_tts
 from .step043_tts_aliyun import tts as aliyun_tts
+from .step044_tts_minimax import tts as minimax_tts
+from .step045_tts_indextts import tts as indextts_tts
 from .utils import save_wav, save_wav_norm
 
 # 初始化文本规范化器
@@ -62,37 +66,26 @@ def adjust_audio_length(
     min_speed_factor: float = 0.6,
     max_speed_factor: float = 1.1,
 ) -> tuple:
-    """调整音频长度以匹配目标时长
+    """加载音频文件并返回其数据和实际时长。
+    此函数不再调整音频长度以匹配目标时长，而是直接返回原始音频。
 
     Args:
         wav_path: 音频文件路径
-        desired_length: 目标时长（秒）
+        desired_length: 目标时长（秒），此参数在此函数中不再用于调整长度
         sample_rate: 采样率
-        min_speed_factor: 最小速度因子
-        max_speed_factor: 最大速度因子
+        min_speed_factor: 最小速度因子（不再使用）
+        max_speed_factor: 最大速度因子（不再使用）
 
     Returns:
-        (调整后的音频数据, 实际时长)
+        (音频数据, 实际时长)
     """
     wav, sample_rate = librosa.load(wav_path, sr=sample_rate)
     current_length = len(wav) / sample_rate
-
-    # 计算速度因子，限制在合理范围内
-    speed_factor = desired_length / current_length
-    speed_factor = max(min(speed_factor, max_speed_factor), min_speed_factor)
-
-    actual_length = current_length * speed_factor
-    target_path = wav_path.replace(".wav", "_adjusted.wav")
-
-    # 拉伸音频
-    stretch_audio(wav_path, target_path, ratio=speed_factor, sample_rate=sample_rate)
-
-    # 重新加载调整后的音频
-    wav, sample_rate = librosa.load(target_path, sr=sample_rate)
-
-    # 截取到目标长度
-    target_samples = int(actual_length * sample_rate)
-    return wav[:target_samples], actual_length
+    
+    # 用户要求：尽量放完全部的声音，不要裁剪任何生成的语音
+    # 因此我们不再强制调整音频长度来匹配 desired_length
+    # 直接返回原始音频和长度
+    return wav, current_length
 
 
 def generate_wavs(
@@ -100,6 +93,8 @@ def generate_wavs(
     tts_model: str = "xtts_v2",
     xtts_model_name: str = "tts_models/multilingual/multi-dataset/xtts_v2",
     aliyun_voice: str = None,
+    aliyun_model: str = "cosyvoice-v1",
+    minimax_voice: str = None,
 ) -> None:
     """生成所有片段的语音
 
@@ -108,11 +103,13 @@ def generate_wavs(
     tts_model: TTS 模型选择，可选值：
         - 'bytedance': 字节跳动 TTS
         - 'aliyun': 阿里云 TTS
+        - 'minimax': MiniMax TTS
         - 'xtts_v1': XTTS v1
         - 'xtts_v2': XTTS v2 (默认)
         - 'xtts_v2.0.2': XTTS v2.0.2
     xtts_model_name: XTTS 模型路径（仅当 tts_model 为 xtts_* 时有效）
     aliyun_voice: 阿里云 TTS 音色名称（仅当 tts_model 为 aliyun 时有效）
+    minimax_voice: MiniMax TTS 音色名称（仅当 tts_model 为 minimax 时有效）
     """
     transcript_path = os.path.join(folder, "translation.json")
     output_folder = os.path.join(folder, "wavs")
@@ -199,8 +196,13 @@ def generate_wavs(
         if tts_model == "bytedance":
             bytedance_tts(text, output_path, speaker_wav)
         elif tts_model == "aliyun":
-            # 使用 aliyun_voice 参数（如果提供）
-            aliyun_tts(text, output_path, speaker_wav, voice=aliyun_voice)
+            # 使用 aliyun_voice 和 aliyun_model 参数
+            aliyun_tts(text, output_path, speaker_wav, voice=aliyun_voice, model=aliyun_model)
+        elif tts_model == "minimax":
+            # 使用 minimax_voice 参数（如果提供）
+            minimax_tts(text, output_path, speaker_wav, voice=minimax_voice)
+        elif tts_model == "indextts":
+            indextts_tts(text, output_path, speaker_wav)
         elif tts_model.startswith("xtts_"):
             # XTTS 模型：xtts_v1, xtts_v2, xtts_v2.0.2
             if tts_model == "xtts_v1":
@@ -215,19 +217,36 @@ def generate_wavs(
             logger.warning(f"未知的 TTS 模型: {tts_model}，使用默认 XTTS v2")
             xtts_tts(text, output_path, speaker_wav, model_name=xtts_model_name)
 
-        start = line["start"]
-        end = line["end"]
-        length = end - start
+        # 保存原始时间戳以防止漂移
+        if "original_start" not in line:
+            line["original_start"] = line["start"]
+        if "original_end" not in line:
+            line["original_end"] = line["end"]
+
+        # 使用原始时长作为目标时长
+        original_start = line["original_start"]
+        original_end = line["original_end"]
+        target_duration = original_end - original_start
+        
+        # 确保目标时长至少为0.1秒
+        target_duration = max(0.1, target_duration)
+
+        # 计算当前音频的实际结束位置
         last_end = len(full_wav) / 24000
-        if start > last_end:
-            full_wav = np.concatenate((full_wav, np.zeros((int((start - last_end) * 24000),))))
+        
+        # 关键修改：使用 original_start 来计算是否需要填充静音
+        # 这样可以消除之前的"漂移"，尽量回归到原始时间轴
+        if original_start > last_end:
+            silence_duration = original_start - last_end
+            full_wav = np.concatenate((full_wav, np.zeros((int(silence_duration * 24000),))))
+            
+        # 更新当前片段的实际开始时间
         start = len(full_wav) / 24000
         line["start"] = start
-        if i < len(transcript) - 1:
-            next_line = transcript[i + 1]
-            next_end = next_line["end"]
-            end = min(start + length, next_end)
-        wav, length = adjust_audio_length(output_path, end - start)
+
+        # 获取音频，不再强制调整长度
+        # 传入 0 作为 desired_length，因为函数内部已经忽略了它
+        wav, length = adjust_audio_length(output_path, 0)
 
         full_wav = np.concatenate((full_wav, wav))
         line["end"] = start + length
@@ -590,6 +609,7 @@ def generate_all_wavs_under_folder(
     tts_model: str = "xtts_v2",
     xtts_model_name: str = "tts_models/multilingual/multi-dataset/xtts_v2",
     aliyun_voice: str = None,
+    minimax_voice: str = None,
 ) -> str:
     """为指定文件夹下的所有翻译生成语音
 
@@ -598,19 +618,20 @@ def generate_all_wavs_under_folder(
         tts_model: TTS 模型选择
         xtts_model_name: XTTS 模型路径（仅当 tts_model 为 xtts_* 时有效）
         aliyun_voice: 阿里云 TTS 音色名称（仅当 tts_model 为 aliyun 时有效）
+        minimax_voice: MiniMax TTS 音色名称（仅当 tts_model 为 minimax 时有效）
 
     Returns:
         处理结果描述
     """
     logger.info(
-        f"Starting TTS generation for all translations under: {root_folder} (model: {tts_model}, voice: {aliyun_voice})"
+        f"Starting TTS generation for all translations under: {root_folder} (model: {tts_model}, voice: {aliyun_voice or minimax_voice})"
     )
     generated_count = 0
 
     for root, dirs, files in os.walk(root_folder):
         if "translation.json" in files and "audio_combined.wav" not in files:
             try:
-                generate_wavs(root, tts_model=tts_model, xtts_model_name=xtts_model_name, aliyun_voice=aliyun_voice)
+                generate_wavs(root, tts_model=tts_model, xtts_model_name=xtts_model_name, aliyun_voice=aliyun_voice, minimax_voice=minimax_voice)
                 generated_count += 1
             except Exception as e:
                 logger.error(f"Failed to generate wavs in {root}: {e}")
@@ -618,6 +639,8 @@ def generate_all_wavs_under_folder(
     result_msg = f"Generated wavs for {generated_count} videos under {root_folder} (using {tts_model})"
     if aliyun_voice:
         result_msg += f" with voice {aliyun_voice}"
+    if minimax_voice:
+        result_msg += f" with voice {minimax_voice}"
     logger.info(result_msg)
     return result_msg
 

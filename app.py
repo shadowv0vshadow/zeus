@@ -12,13 +12,20 @@ from youdub.step040_tts import (
     load_audio_config,
     save_audio_config,
     regenerate_combined_audio,
+    generate_wavs,
 )
 from youdub.step050_synthesize_video import synthesize_all_video_under_folder, synthesize_video
 from youdub.step060_genrate_info import generate_all_info_under_folder
 from youdub.step070_upload_bilibili import upload_all_videos_under_folder, upload_video, get_all_upload_projects
 from youdub.step060_genrate_info import resize_thumbnail
 from youdub.do_everything import do_everything
-from youdub.step043_tts_aliyun import get_available_voices, DEFAULT_VOICES
+from youdub.step043_tts_aliyun import (
+    get_available_voices as get_aliyun_voices,
+    DEFAULT_VOICES as ALIYUN_DEFAULT_VOICES,
+    ALIYUN_TTS_MODELS,
+    get_qwen_voices
+)
+from youdub.step044_tts_minimax import get_available_voices as get_minimax_voices, get_default_voice as get_minimax_default_voice
 import os
 
 
@@ -40,6 +47,8 @@ def do_everything_wrapper(
     translation_model_provider: str = "openai",
     tts_model: str = "xtts_v2",
     aliyun_voice_str: str = None,
+    aliyun_model_str: str = "cosyvoice-v1",
+    minimax_voice_str: str = None,
     subtitles: bool = True,
     speed_up: float = 1.05,
     fps: int = 30,
@@ -59,11 +68,17 @@ def do_everything_wrapper(
 
     # 解析音色字符串（从 "voice_id - description" 格式中提取 voice_id）
     aliyun_voice = None
+    minimax_voice = None
     if tts_model == "aliyun":
         if aliyun_voice_str:
             aliyun_voice = aliyun_voice_str.split(" - ")[0] if " - " in aliyun_voice_str else aliyun_voice_str
         else:
-            aliyun_voice = DEFAULT_VOICES.get("zh", "longyue_v2")
+            aliyun_voice = ALIYUN_DEFAULT_VOICES.get("zh", "longyue_v2")
+    elif tts_model == "minimax":
+        if minimax_voice_str:
+            minimax_voice = minimax_voice_str.split(" - ")[0] if " - " in minimax_voice_str else minimax_voice_str
+        else:
+            minimax_voice = get_minimax_default_voice("zh")
 
     return do_everything(
         root_folder=root_folder,
@@ -84,6 +99,8 @@ def do_everything_wrapper(
         tts_model=tts_model,
         xtts_model_name=xtts_model_name,
         aliyun_voice=aliyun_voice if tts_model == "aliyun" else None,
+        aliyun_model=aliyun_model_str if tts_model == "aliyun" else None,
+        minimax_voice=minimax_voice if tts_model == "minimax" else None,
         subtitles=subtitles,
         speed_up=speed_up,
         fps=fps,
@@ -98,22 +115,69 @@ def update_voice_dropdown(tts_model):
     """根据 TTS 模型选择更新音色下拉框的可见性和选项"""
     if tts_model == "aliyun":
         # 获取所有中文音色（默认）
-        voices = get_available_voices("zh")
+        voices = get_aliyun_voices("zh")
         # 格式化为 "音色名称 - 描述" 的格式
         voice_options = [f"{voice_id} - {desc}" for voice_id, desc in voices.items()]
-        default_voice_id = DEFAULT_VOICES.get("zh", "longyue_v2")
+        default_voice_id = ALIYUN_DEFAULT_VOICES.get("zh", "longyue_v2")
         default_value = f"{default_voice_id} - {voices.get(default_voice_id, '')}"
-        return gr.Dropdown(choices=voice_options, visible=True, value=default_value)
+        
+        # 返回：音色下拉框(可见), Aliyun模型下拉框(可见)
+        return (
+            gr.Dropdown(choices=voice_options, visible=True, value=default_value, label="阿里云音色"),
+            gr.Dropdown(visible=True)
+        )
+    elif tts_model == "minimax":
+        # 获取所有中文和英文音色
+        zh_voices = get_minimax_voices("zh")
+        en_voices = get_minimax_voices("en")
+        voices = {**zh_voices, **en_voices}
+        
+        # 格式化为 "音色名称 - 描述" 的格式
+        voice_options = [f"{voice_id} - {desc}" for voice_id, desc in voices.items()]
+        default_voice_id = get_minimax_default_voice("zh")
+        default_value = f"{default_voice_id} - {voices.get(default_voice_id, '')}"
+        # 允许自定义输入，以便用户可以使用未列出的音色ID
+        return (
+            gr.Dropdown(choices=voice_options, visible=True, value=default_value, label="MiniMax音色", allow_custom_value=True),
+            gr.Dropdown(visible=False)
+        )
     else:
-        return gr.Dropdown(choices=[], visible=False, value=None)
+        return (
+            gr.Dropdown(choices=[], visible=False, value=None),
+            gr.Dropdown(visible=False)
+        )
+
+
+def update_aliyun_voice_dropdown(aliyun_model):
+    """根据阿里云模型选择更新音色下拉框"""
+    if aliyun_model and aliyun_model.startswith("qwen"):
+        # Qwen-TTS 音色
+        voices = get_qwen_voices("zh")
+        voice_options = [f"{voice_id} - {desc}" for voice_id, desc in voices.items()]
+        default_value = "Cherry - 芊悦 - 阳光积极、亲切自然小姐姐"
+        return gr.Dropdown(choices=voice_options, visible=True, value=default_value, label="Qwen-TTS音色")
+    else:
+        # CosyVoice 音色
+        voices = get_aliyun_voices("zh")
+        voice_options = [f"{voice_id} - {desc}" for voice_id, desc in voices.items()]
+        default_voice_id = ALIYUN_DEFAULT_VOICES.get("zh", "longyue_v2")
+        default_value = f"{default_voice_id} - {voices.get(default_voice_id, '')}"
+        return gr.Dropdown(choices=voice_options, visible=True, value=default_value, label="阿里云音色")
 
 
 # 准备音色选项（中文音色）
-zh_voices = get_available_voices("zh")
-voice_options = [f"{voice_id} - {desc}" for voice_id, desc in zh_voices.items()]
-default_voice_value = (
-    f"{DEFAULT_VOICES.get('zh', 'longyue_v2')} - {zh_voices.get(DEFAULT_VOICES.get('zh', 'longyue_v2'), '')}"
+aliyun_zh_voices = get_aliyun_voices("zh")
+aliyun_voice_options = [f"{voice_id} - {desc}" for voice_id, desc in aliyun_zh_voices.items()]
+aliyun_default_voice_value = (
+    f"{ALIYUN_DEFAULT_VOICES.get('zh', 'longyue_v2')} - {aliyun_zh_voices.get(ALIYUN_DEFAULT_VOICES.get('zh', 'longyue_v2'), '')}"
 )
+
+minimax_zh_voices = get_minimax_voices("zh")
+minimax_en_voices = get_minimax_voices("en")
+minimax_all_voices = {**minimax_zh_voices, **minimax_en_voices}
+minimax_voice_options = [f"{voice_id} - {desc}" for voice_id, desc in minimax_all_voices.items()]
+minimax_default_voice_id = get_minimax_default_voice("zh")
+minimax_default_voice_value = f"{minimax_default_voice_id} - {minimax_all_voices.get(minimax_default_voice_id, '')}"
 
 # 使用 Blocks 来支持动态交互
 with gr.Blocks(title="YouDub - 全自动") as do_everything_interface:
@@ -152,18 +216,39 @@ with gr.Blocks(title="YouDub - 全自动") as do_everything_interface:
         info="选择翻译模型提供商：OpenAI 或 阿里云通义大模型",
     )
     tts_model_radio = gr.Radio(
-        ["bytedance", "aliyun", "xtts_v1", "xtts_v2", "xtts_v2.0.2"],
+        ["bytedance", "aliyun", "minimax", "indextts", "xtts_v1", "xtts_v2", "xtts_v2.0.2"],
         label="TTS Model",
         value="xtts_v2",
-        info="选择语音合成模型：字节跳动、阿里云或 XTTS",
+        info="选择语音合成模型：字节跳动、阿里云、MiniMax、IndexTTS 或 XTTS",
     )
-    aliyun_voice_dropdown = gr.Dropdown(
-        choices=voice_options,
-        label="阿里云音色",
-        value=default_voice_value,
+    voice_dropdown = gr.Dropdown(
+        choices=[],
+        label="音色选择",
+        value=None,
         visible=False,
-        info="选择阿里云 CosyVoice 音色（仅当 TTS Model 为 aliyun 时有效）",
+        info="选择 TTS 音色（仅当 TTS Model 为 aliyun 或 minimax 时有效）",
+        allow_custom_value=True,
     )
+    
+    # Aliyun model selection dropdown
+    aliyun_model_dropdown = gr.Dropdown(
+        choices=ALIYUN_TTS_MODELS,
+        value="cosyvoice-v1",
+        label="阿里云模型",
+        visible=False,
+        info="选择阿里云的具体模型 (CosyVoice, Qwen-TTS, Sambert)"
+    )
+    
+    # MiniMax voice dropdown
+    minimax_voice_dropdown = gr.Dropdown(
+        choices=minimax_voice_options,
+        value=minimax_default_voice_value,
+        label="MiniMax音色",
+        visible=False,
+        info="选择 MiniMax 音色",
+        allow_custom_value=True,
+    )
+    
     subtitles = gr.Checkbox(label="Subtitles", value=True)
     speed_up = gr.Slider(minimum=0.5, maximum=2, step=0.05, label="Speed Up", value=1.05)
     fps = gr.Slider(minimum=1, maximum=60, step=1, label="FPS", value=30)
@@ -174,6 +259,20 @@ with gr.Blocks(title="YouDub - 全自动") as do_everything_interface:
     max_retries = gr.Slider(minimum=1, maximum=10, step=1, label="Max Retries", value=3)
     auto_upload_video = gr.Checkbox(label="Auto Upload Video", value=True)
     output = gr.Textbox(label="Output", lines=10)
+
+    # Add event listener for TTS model change
+    tts_model_radio.change(
+        fn=update_voice_dropdown,
+        inputs=tts_model_radio,
+        outputs=[voice_dropdown, aliyun_model_dropdown],
+    )
+    
+    # Add event listener for Aliyun model change
+    aliyun_model_dropdown.change(
+        fn=update_aliyun_voice_dropdown,
+        inputs=aliyun_model_dropdown,
+        outputs=voice_dropdown,
+    )
 
     submit_btn = gr.Button("Submit")
     submit_btn.click(
@@ -195,7 +294,9 @@ with gr.Blocks(title="YouDub - 全自动") as do_everything_interface:
             translation_target_language,
             translation_model_provider,
             tts_model_radio,
-            aliyun_voice_dropdown,
+            voice_dropdown,
+            aliyun_model_dropdown,
+            minimax_voice_dropdown,
             subtitles,
             speed_up,
             fps,
@@ -208,7 +309,7 @@ with gr.Blocks(title="YouDub - 全自动") as do_everything_interface:
     )
 
     # 添加事件监听，当 TTS Model 改变时更新音色下拉框
-    tts_model_radio.change(fn=update_voice_dropdown, inputs=[tts_model_radio], outputs=[aliyun_voice_dropdown])
+    tts_model_radio.change(fn=update_voice_dropdown, inputs=[tts_model_radio], outputs=[voice_dropdown, aliyun_model_dropdown, minimax_voice_dropdown])
 
 youtube_interface = gr.Interface(
     fn=download_from_url,
@@ -619,19 +720,23 @@ with gr.Blocks(title="YouDub - 字幕翻译") as translation_interface:
     )
 
 
-def tts_interface_wrapper(folder, tts_model, aliyun_voice_str):
+def tts_interface_wrapper(folder, tts_model, voice_str, aliyun_model_str):
     """TTS 接口包装函数，解析音色字符串"""
     aliyun_voice = None
-    if tts_model == "aliyun" and aliyun_voice_str:
+    minimax_voice = None
+    if tts_model == "aliyun" and voice_str:
         # 从 "voice_id - description" 格式中提取 voice_id
-        aliyun_voice = aliyun_voice_str.split(" - ")[0] if " - " in aliyun_voice_str else aliyun_voice_str
-    return generate_all_wavs_under_folder(folder, tts_model=tts_model, aliyun_voice=aliyun_voice)
+        aliyun_voice = voice_str.split(" - ")[0] if " - " in voice_str else voice_str
+    elif tts_model == "minimax" and voice_str:
+        # 从 "voice_id - description" 格式中提取 voice_id
+        minimax_voice = voice_str.split(" - ")[0] if " - " in voice_str else voice_str
+    return generate_all_wavs_under_folder(folder, tts_model=tts_model, aliyun_voice=aliyun_voice, aliyun_model=aliyun_model_str, minimax_voice=minimax_voice)
 
 
-def generate_tts_and_load_segments(folder, tts_model, aliyun_voice_str):
+def generate_tts_and_load_segments(folder, tts_model, voice_str, aliyun_model_str):
     """生成TTS并加载片段列表"""
     # 生成TTS音频
-    tts_result = tts_interface_wrapper(folder, tts_model, aliyun_voice_str)
+    tts_result = tts_interface_wrapper(folder, tts_model, voice_str, aliyun_model_str)
 
     # 查找所有项目
     projects = get_all_projects(folder)
@@ -647,10 +752,10 @@ def generate_tts_and_load_segments(folder, tts_model, aliyun_voice_str):
     )
 
 
-def generate_tts_and_regenerate_combined(folder, tts_model, aliyun_voice_str, segments_df):
+def generate_tts_and_regenerate_combined(folder, tts_model, voice_str, segments_df, aliyun_model_str):
     """一键生成TTS并生成 audio_combined.wav"""
     # 生成TTS音频
-    tts_result = tts_interface_wrapper(folder, tts_model, aliyun_voice_str)
+    tts_result = tts_interface_wrapper(folder, tts_model, voice_str, aliyun_model_str)
 
     # 如果生成失败，直接返回
     if "失败" in tts_result or "错误" in tts_result:
@@ -906,22 +1011,41 @@ def save_config_and_regenerate_audio_wrapper(project_path, segments_df):
         return f"❌ 音频重新生成失败: {str(e)}\n{traceback.format_exc()}"
 
 
-def generate_tts_with_config(folder, tts_model, aliyun_voice_str, segments_df):
+def generate_tts_with_config(folder, tts_model, voice_str, aliyun_model_str, minimax_voice_str, segments_df, project_path=None):
     """一键生成TTS并生成 audio_combined.wav（合并版本）"""
-    # 生成TTS音频
-    tts_result = tts_interface_wrapper(folder, tts_model, aliyun_voice_str)
+    
+    # 如果指定了项目路径，直接为该项目生成 TTS
+    if project_path and os.path.exists(os.path.join(project_path, "translation.json")):
+        try:
+            # 解析音色
+            aliyun_voice = None
+            minimax_voice = None
+            if tts_model == "aliyun" and voice_str:
+                aliyun_voice = voice_str.split(" - ")[0] if " - " in voice_str else voice_str
+            elif tts_model == "minimax" and minimax_voice_str:
+                minimax_voice = minimax_voice_str.split(" - ")[0] if " - " in minimax_voice_str else minimax_voice_str
+            
+            # 调用 generate_wavs 直接生成
+            generate_wavs(project_path, tts_model=tts_model, aliyun_voice=aliyun_voice, aliyun_model=aliyun_model_str, minimax_voice=minimax_voice)
+            tts_result = f"✅ TTS 生成成功: {os.path.basename(project_path)} (Model: {tts_model})"
+        except Exception as e:
+            return f"❌ TTS生成失败: {str(e)}"
+    else:
+        # 否则回退到批量处理模式（使用 folder）
+        # 生成TTS音频
+        tts_result = tts_interface_wrapper(folder, tts_model, voice_str, aliyun_model_str)
 
-    # 如果生成失败，直接返回
-    if "失败" in tts_result or "错误" in tts_result:
-        return tts_result + "\n\n❌ TTS生成失败，无法继续生成 audio_combined.wav"
+        # 如果生成失败，直接返回
+        if "失败" in tts_result or "错误" in tts_result:
+            return tts_result + "\n\n❌ TTS生成失败，无法继续生成 audio_combined.wav"
 
-    # 查找项目
-    projects = get_all_projects(folder)
-    if not projects:
-        return tts_result + "\n\n❌ 未找到项目（需要包含translation.json和wavs文件夹）"
+        # 查找项目
+        projects = get_all_projects(folder)
+        if not projects:
+            return tts_result + "\n\n❌ 未找到项目（需要包含translation.json和wavs文件夹）"
 
-    # 使用第一个项目（或者可以改为让用户选择）
-    project_path = projects[0]["path"]
+        # 使用第一个项目（或者可以改为让用户选择）
+        project_path = projects[0]["path"]
 
     # 从表格数据构建配置
     config = {}
@@ -1093,18 +1217,37 @@ with gr.Blocks(title="YouDub - 语音合成") as tts_interafce:
 
     # TTS生成配置
     tts_folder = gr.Textbox(label="Folder", value="videos", info="视频文件夹路径")
-    tts_interface_tts_model = gr.Radio(
-        ["bytedance", "aliyun", "xtts_v1", "xtts_v2", "xtts_v2.0.2"],
+    tts_model = gr.Radio(
+        ["bytedance", "aliyun", "minimax", "indextts", "xtts_v1", "xtts_v2", "xtts_v2.0.2"],
         label="TTS Model",
         value="xtts_v2",
-        info="选择语音合成模型：字节跳动、阿里云或 XTTS",
+        info="选择语音合成模型：字节跳动、阿里云、MiniMax、IndexTTS 或 XTTS",
     )
-    tts_interface_voice_dropdown = gr.Dropdown(
-        choices=voice_options,
-        label="阿里云音色",
-        value=default_voice_value,
+    
+    # 阿里云模型选择
+    aliyun_model_dropdown = gr.Dropdown(
+        choices=ALIYUN_TTS_MODELS,
+        value="cosyvoice-v1",
+        label="阿里云模型",
         visible=False,
-        info="选择阿里云 CosyVoice 音色（仅当 TTS Model 为 aliyun 时有效）",
+        info="选择阿里云的具体模型 (CosyVoice, Qwen-TTS, Sambert)"
+    )
+
+    voice_dropdown = gr.Dropdown(
+        choices=[],
+        label="阿里云音色",
+        value=None,
+        visible=False,
+        info="选择 TTS 音色（仅当 TTS Model 为 aliyun 时有效）",
+        allow_custom_value=True,
+    )
+    minimax_voice_dropdown = gr.Dropdown(
+        choices=[],
+        label="MiniMax音色",
+        value=None,
+        visible=False,
+        info="选择 TTS 音色（仅当 TTS Model 为 minimax 时有效）",
+        allow_custom_value=True,
     )
 
     # 音频片段配置（在生成前可预览和配置）
@@ -1163,13 +1306,20 @@ with gr.Blocks(title="YouDub - 语音合成") as tts_interafce:
     tts_submit_btn = gr.Button("一键生成TTS语音合成", variant="primary", size="lg")
     tts_submit_btn.click(
         fn=generate_tts_with_config,
-        inputs=[tts_folder, tts_interface_tts_model, tts_interface_voice_dropdown, tts_segments_table],
+        inputs=[tts_folder, tts_model, voice_dropdown, aliyun_model_dropdown, minimax_voice_dropdown, tts_segments_table, tts_project_path_state],
         outputs=tts_output,
     )
 
-    # 添加事件监听（音色下拉框显示/隐藏）
-    tts_interface_tts_model.change(
-        fn=update_voice_dropdown, inputs=[tts_interface_tts_model], outputs=[tts_interface_voice_dropdown]
+    # Add event listener for TTS model change
+    tts_model.change(
+        fn=update_voice_dropdown, inputs=[tts_model], outputs=[voice_dropdown, aliyun_model_dropdown]
+    )
+    
+    # Add event listener for Aliyun model change in TTS interface
+    aliyun_model_dropdown.change(
+        fn=update_aliyun_voice_dropdown,
+        inputs=aliyun_model_dropdown,
+        outputs=voice_dropdown,
     )
 
 genearte_info_interface = gr.Interface(
